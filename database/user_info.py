@@ -1,0 +1,33 @@
+"""database/user_info.py - remembers who already started a bot."""
+from datetime import datetime, timezone
+
+from aiogram.exceptions import TelegramAPIError
+
+import config
+from database import main_db
+
+
+async def register_in(collection, bot, user):
+    """Save the user if new. Returns the saved document, or None if known."""
+    if await collection.count_documents({"_id": user.id}, limit=1):
+        return None
+    bio = ""
+    try:
+        bio = (await bot.get_chat(user.id)).bio or ""
+    except TelegramAPIError:
+        pass
+    doc = {
+        "_id": user.id,
+        "name": user.full_name,
+        "username": user.username,
+        "bio": bio,
+        "joined": datetime.now(timezone.utc),
+    }
+    # upsert + $setOnInsert is atomic: two fast /start can never save twice
+    res = await collection.update_one({"_id": user.id}, {"$setOnInsert": doc}, upsert=True)
+    return doc if res.upserted_id is not None else None
+
+
+async def register(bot, user):
+    """Main bot version: saves into the platform database."""
+    return await register_in(main_db()[config.USER_INFO_COLLECTION], bot, user)
