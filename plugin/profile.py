@@ -8,7 +8,7 @@ from aiogram.types import CallbackQuery, Message
 from pymongo.errors import PyMongoError
 
 import config
-from database import clone_ban_user
+from database import clone_ban_user, premium_user
 from plugin.setting import DB_ERROR, NEED_DB, header
 from service import session as sess
 from service.access import StaffOnly, is_admin, is_owner
@@ -38,7 +38,7 @@ def _stamp(value) -> str:
     return f"{value:%Y.%m.%d %H:%M:%S} UTC" if value else "unknown"
 
 
-def build_text(clone, doc: dict, live, ban) -> str:
+def build_text(clone, doc: dict, live, ban, plan=None) -> str:
     user_id = doc["_id"]
     full = doc.get("name") or ""
     first = (live.first_name if live else None) or doc.get("first_name") or full.split(" ", 1)[0]
@@ -58,6 +58,9 @@ def build_text(clone, doc: dict, live, ban) -> str:
         f"{tiny('premium')} : {tiny('unknown' if premium is None else 'yes' if premium else 'no')}",
         f"{tiny('role')} : {tiny(role)}",
     ]
+    if plan:  # premium plan of this bot (not the Telegram Premium line above)
+        left = premium_user.days_left(plan)
+        main.append(f"{tiny('premium plan')} : {tiny('lifetime' if left is None else f'{left} days left')}")
     if ban:
         main.append(f"{tiny('banned')} : {tiny('yes')} - {html.escape(ban.get('reason', ''))}")
     lines = [quote("\n".join(main)), RULE, quote(f"{tiny('bio')} : {html.escape(bio) if bio else '-'}")]
@@ -91,6 +94,10 @@ async def on_user(message: Message, bot: Bot, clone, session):
 
     try:
         doc = await clone.db.db[config.CLONE_USERS_COLLECTION].find_one({"_id": user_id})
+        plan = None
+        if doc is None:  # premium users live in their own page
+            plan = await premium_user.get(clone.db, user_id)
+            doc = plan
         ban = await clone_ban_user.get(clone.db, user_id)
     except PyMongoError:
         return await message.answer(tiny(DB_ERROR))
@@ -101,7 +108,7 @@ async def on_user(message: Message, bot: Bot, clone, session):
     live = await _live_chat(bot, user_id)
     photo = await _photo(bot, user_id)
     await sess.end(bot, message.from_user.id)
-    await send_panel(bot, message.chat.id, photo, build_text(clone, doc, live, ban), kb([btn("close", "close")]))
+    await send_panel(bot, message.chat.id, photo, build_text(clone, doc, live, ban, plan), kb([btn("close", "close")]))
 
 
 async def on_cancel(cb: CallbackQuery, bot: Bot):
